@@ -1,0 +1,1420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Addis Ababa Maps</title>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+  <style>
+    :root {
+      --ink: #1a1f16; --muted: #5c6658; --line: #d5ddd0; --bg: #f3f6f1;
+      --accent: #2f6b3a; --accent-soft: #e7f3ea;
+      --shadow: 0 1px 2px rgba(30,40,20,.18), 0 1px 3px 1px rgba(30,40,20,.08);
+      --shadow-lg: 0 2px 8px rgba(30,40,20,.16);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { font-family: Roboto, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+    .topbar {
+      position: sticky; top: 0; z-index: 50;
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 500; text-decoration: none; color: inherit; }
+    .pin {
+      width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff;
+      display: grid; place-items: center; font-size: 14px;
+    }
+    .badge {
+      font-size: 0.72rem; color: var(--accent); background: var(--accent-soft);
+      border-radius: 999px; padding: 4px 8px; font-weight: 500;
+    }
+    .spacer { flex: 1; }
+    .chip {
+      border: 1px solid var(--line); background: #fff; color: var(--muted);
+      border-radius: 999px; padding: 7px 12px; font-size: 0.82rem; cursor: pointer;
+    }
+    .chip.active, .chip:hover { border-color: #b7d4bc; background: var(--accent-soft); color: var(--accent); }
+    .sidebar-toggle[aria-expanded="false"] { border-color: #b7d4bc; background: var(--accent-soft); color: var(--accent); }
+    .view { display: none; height: calc(100% - 53px); }
+    .view.active { display: block; }
+    #view-city.active { display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+    #view-city.active.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+    #view-city.sidebar-collapsed .cards-wrap,
+    #view-sub.sidebar-collapsed .sub-sidebar,
+    #view-plan.sidebar-collapsed .planner-sidebar { display: none; }
+    #view-city.sidebar-collapsed .hero-map,
+    #view-sub.sidebar-collapsed .sub-main,
+    #view-plan.sidebar-collapsed .planner-map { grid-column: 1 / -1; }
+    .hero-map { position: relative; min-width: 0; background: #dde5d8; border-left: 1px solid var(--line); }
+    #city-map { position: absolute; inset: 0; }
+    .hero-caption {
+      position: absolute; z-index: 1000; right: 12px; bottom: 12px;
+      background: rgba(255,255,255,.96); padding: 10px 12px; border-radius: 8px;
+      box-shadow: var(--shadow); max-width: min(320px, 70vw); pointer-events: none;
+    }
+    .hero-caption strong { display: block; font-size: 0.92rem; }
+    .hero-caption span { font-size: 0.78rem; color: var(--muted); line-height: 1.35; }
+    .cards-wrap { min-width: 0; padding: 18px 12px 24px; overflow: auto; background: #fff; }
+    .cards-wrap h2 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 500; }
+    .cards-wrap .lead { margin: 0 0 16px; color: var(--muted); font-size: 0.9rem; }
+    .cards { display: grid; gap: 8px; }
+    .card {
+      display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: stretch;
+      background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+      cursor: pointer; text-align: left; padding: 0; font: inherit; color: inherit;
+    }
+    .card:hover { box-shadow: var(--shadow-lg); }
+    .card-map { min-height: 88px; }
+    .card-body { min-width: 0; padding: 9px 10px; }
+    .card-body .name { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .card-body .am { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+    .card-body .blurb { color: var(--muted); font-size: 0.8rem; margin-top: 8px; line-height: 1.35; }
+    #view-sub.active { display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+    #view-sub.active.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+    .sub-sidebar { min-width: 0; padding: 18px 12px 24px; overflow: auto; background: #fff; }
+    .sub-sidebar h2 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 500; }
+    .sub-sidebar p { margin: 0 0 16px; color: var(--muted); font-size: 0.9rem; }
+    .sub-main { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; background: #fff; border-bottom: 1px solid var(--line); flex: none;
+    }
+    .panel-head h1 { margin: 0; font-size: 1.05rem; font-weight: 500; }
+    .panel-head p { margin: 2px 0 0; font-size: 0.78rem; color: var(--muted); }
+    .panel-frame { flex: 1; position: relative; background: #dde5d8; }
+    .panel-frame .leaflet-container {
+      position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+    }
+    .ghost {
+      border: 1px solid var(--line); background: #fff; border-radius: 8px;
+      padding: 7px 10px; font: 500 0.8rem Roboto, sans-serif; color: var(--accent);
+      text-decoration: none; cursor: pointer; display: inline-block;
+    }
+    .ghost:hover { filter: brightness(0.97); }
+    .sub-nav { display: grid; gap: 6px; }
+    .sub-nav button {
+      width: 100%; border: 1px solid var(--line); background: #fff; border-radius: 8px;
+      padding: 10px 12px; font: 500 0.82rem Roboto, sans-serif; color: var(--muted);
+      text-align: left; cursor: pointer;
+    }
+    .sub-nav button.on { background: var(--accent-soft); border-color: #b7d4bc; color: var(--accent); }
+    .bound-label {
+      background: rgba(255,255,255,.96); border: 1.5px solid #000; border-radius: 5px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.3); color: #000;
+      font-weight: 700; font-size: 13px; letter-spacing: 0.02em; padding: 2px 5px;
+      text-shadow: none; white-space: nowrap;
+    }
+    .bound-label:before { display: none; }
+    .place-label {
+      background: transparent; border: 0; box-shadow: none;
+      white-space: nowrap; pointer-events: none;
+      text-shadow: 0 0 3px #fff, 0 0 3px #fff, 1px 0 1px #fff, -1px 0 1px #fff, 0 1px 1px #fff;
+      font-family: Roboto, Arial, sans-serif;
+    }
+    .place-label.city { color: #202124; font-weight: 700; font-size: 16px; }
+    .place-label.suburb { color: #5f6368; font-weight: 650; font-size: 13px; }
+    .place-label.neighbourhood { color: #70757a; font-weight: 600; font-size: 11px; }
+    .place-label.landmark { color: #188038; font-weight: 600; font-size: 11px; }
+    .place-label.institution { color: #c5221f; font-weight: 600; font-size: 11px; }
+    .place-label.market { color: #e37400; font-weight: 600; font-size: 11px; }
+    .place-label.airport { color: #1a73e8; font-weight: 700; font-size: 12px; }
+    .place-label.transit { color: #9334e6; font-weight: 600; font-size: 11px; }
+    .place-label.poi { color: #5f6368; font-weight: 500; font-size: 10px; }
+    #view-plan.active { display: grid; grid-template-columns: 340px minmax(0, 1fr); }
+    #view-plan.active.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+    .planner-sidebar { min-width: 0; padding: 16px 12px 24px; overflow: auto; background: #fff; }
+    .planner-sidebar h2 { margin: 0 0 4px; font-size: 1.15rem; font-weight: 500; }
+    .planner-sidebar p { margin: 0 0 12px; color: var(--muted); font-size: 0.84rem; line-height: 1.4; }
+    .planner-map { position: relative; min-width: 0; min-height: 0; background: #dde5d8; }
+    #planner-map { position: absolute; inset: 0; }
+    .planner-section { border-top: 1px solid var(--line); padding: 12px 0; }
+    .planner-section h3 { margin: 0 0 8px; font-size: 0.88rem; }
+    .planner-field { display: grid; gap: 4px; margin: 8px 0; font-size: 0.78rem; color: var(--muted); }
+    .planner-field input, .planner-field select, .planner-field textarea {
+      width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px;
+      padding: 7px 8px; font: inherit; color: var(--ink); background: #fff;
+    }
+    .planner-field textarea { min-height: 58px; resize: vertical; }
+    .planner-field input[type="color"] { height: 36px; padding: 3px; }
+    .planner-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .planner-button {
+      border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink);
+      padding: 7px 9px; font: 500 0.78rem Roboto, sans-serif; cursor: pointer;
+    }
+    .planner-button:hover, .planner-button.active { border-color: #9ab99f; background: var(--accent-soft); color: var(--accent); }
+    .planner-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .planner-button.danger { color: #a32020; }
+    .planner-status { min-height: 1.2em; margin: 8px 0 0 !important; color: var(--accent) !important; }
+    .planner-status.error { color: #a32020 !important; }
+    .planner-list { display: grid; gap: 7px; }
+    .planner-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+    .planner-item-title { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 0.82rem; }
+    .planner-item-meta { margin: 4px 0 0 !important; font-size: 0.73rem !important; }
+    .planner-item-actions { display: flex; gap: 5px; margin-top: 6px; }
+    .planner-item-actions .planner-button { padding: 5px 7px; }
+    .planner-legend { position: absolute; z-index: 500; left: 10px; bottom: 10px; background: #fff; border-radius: 7px; padding: 7px 9px; box-shadow: var(--shadow); font-size: 0.76rem; }
+    .waypoint-icon {
+      width: 25px; height: 25px; display: grid; place-items: center; border: 2px solid #fff;
+      border-radius: 50%; background: #174ea6; color: #fff; box-shadow: 0 1px 5px #0007;
+      font: 700 11px Roboto, sans-serif;
+    }
+    .note-icon {
+      min-width: 25px; height: 25px; display: grid; place-items: center; padding: 0 5px;
+      border: 2px solid #fff; border-radius: 5px; background: #e37400; color: #fff;
+      box-shadow: 0 1px 5px #0007; font: 700 12px Roboto, sans-serif;
+    }
+    .drawing-hint { font-size: 0.74rem !important; }
+    @media (max-width: 700px) {
+      .topbar {
+        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 8px; padding: 8px 10px;
+      }
+      .brand { grid-column: 1 / -1; }
+      .badge, .spacer { display: none; }
+      .chip { min-width: 0; padding: 6px 8px; font-size: 0.75rem; }
+      .view { height: calc(100% - 82px); }
+      #view-city.active, #view-sub.active, #view-plan.active {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(45vh, 1fr) minmax(220px, 42vh);
+      }
+      #view-city.active.sidebar-collapsed,
+      #view-sub.active.sidebar-collapsed,
+      #view-plan.active.sidebar-collapsed {
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .bound-label { font-size: 11px; padding: 1px 4px; }
+      .hero-map, .sub-main { grid-row: 1; }
+      .cards-wrap, .sub-sidebar, .planner-sidebar { grid-row: 2; }
+      .hero-map { border-left: 0; border-bottom: 1px solid var(--line); }
+      .cards-wrap, .sub-sidebar, .planner-sidebar { border-top: 1px solid var(--line); }
+      .planner-map { grid-row: 1; }
+    }
+    body.preparing-subcity-print .topbar,
+    body.preparing-subcity-print .cards-wrap,
+    body.preparing-subcity-print .sub-sidebar,
+    body.preparing-subcity-print .panel-head .ghost { display: none !important; }
+    body.preparing-subcity-print .view { display: none !important; height: auto; }
+    body.preparing-subcity-print #view-sub.active { display: block !important; }
+    body.preparing-subcity-print #view-sub .panel-frame {
+      height: 165mm; min-height: 165mm;
+    }
+    body.preparing-subcity-print #view-sub .panel-head {
+      display: block; border: 0; padding: 0 0 8px;
+    }
+    body.preparing-plan-print .topbar,
+    body.preparing-plan-print .planner-sidebar { display: none !important; }
+    body.preparing-plan-print .view { display: none !important; height: auto; }
+    body.preparing-plan-print #view-plan.active { display: block !important; }
+    body.preparing-plan-print .planner-map { height: 180mm; min-height: 180mm; }
+    @media print {
+      @page { size: landscape; margin: 10mm; }
+      html, body { height: auto; background: #fff; }
+      .topbar, .cards-wrap, .sub-sidebar, .panel-head .ghost { display: none !important; }
+      .planner-sidebar { display: none !important; }
+      .view { display: none !important; height: auto; }
+      .view.active { display: block !important; }
+      #view-city.active { display: block !important; }
+      #view-sub .unselected-subcity-boundary { display: none !important; }
+      .hero-map, .panel-frame { height: 180mm; min-height: 180mm; border: 0; }
+      .planner-map { height: 180mm; min-height: 180mm; }
+      #view-sub .panel-frame { height: 165mm; min-height: 165mm; }
+      #view-plan.active { display: block !important; }
+      .panel-head { display: block; border: 0; padding: 0 0 8px; }
+      .leaflet-control-container .leaflet-control:not(.leaflet-control-attribution) {
+        display: none !important;
+      }
+      .leaflet-container { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" id="go-home">
+      <span class="pin">📍</span>
+      <span>Addis Ababa Maps</span>
+    </a>
+    <span class="badge">OpenFreeMap · Streets + places</span>
+    <div class="spacer"></div>
+    <button class="chip active" type="button" id="chip-city">City overview</button>
+    <button class="chip" type="button" id="chip-subs">Sub-cities</button>
+    <button class="chip" type="button" id="chip-plan">Route planner</button>
+    <button class="chip sidebar-toggle" type="button" id="sidebar-toggle" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar">Hide panel</button>
+    <button class="chip" type="button" id="print-map">Print map</button>
+  </header>
+
+  <section class="view active" id="view-city">
+    <aside class="cards-wrap" id="cards-anchor">
+      <h2>Sub-city maps</h2>
+      <p class="lead">Choose a sub-city to view its map.</p>
+      <div class="cards" id="cards"></div>
+    </aside>
+    <div class="hero-map">
+      <div id="city-map"></div>
+      <div class="hero-caption">
+        <strong>Addis Ababa</strong>
+        <span>OpenFreeMap streets, labels, and places. Zoom in for local detail.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-sub">
+    <aside class="sub-sidebar">
+      <h2>Sub-city maps</h2>
+      <p>Choose a sub-city to view its map.</p>
+      <div class="sub-nav" id="sub-nav"></div>
+    </aside>
+    <div class="sub-main">
+      <div class="panel-head">
+        <div>
+          <h1 id="sub-title">Sub-city</h1>
+          <p id="sub-am"></p>
+        </div>
+        <div class="planner-actions">
+          <button class="ghost" id="plan-routes-in-subcity" type="button">Plan routes here</button>
+          <a class="ghost" id="sub-open-osm" href="#" target="_blank" rel="noopener">Open in OSM</a>
+        </div>
+      </div>
+      <div class="panel-frame"><div id="sub-map"></div></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-plan">
+    <aside class="planner-sidebar">
+      <h2>Route planner</h2>
+      <p>Draw field routes and service areas directly on the map. No outlet registration is needed.</p>
+
+      <div class="planner-section">
+        <h3>Plan details</h3>
+        <label class="planner-field">Route or area name
+          <input id="plan-name" type="text" maxlength="80" placeholder="e.g. Kirkos AM route" />
+        </label>
+        <label class="planner-field">Planning area
+          <select id="plan-subcity">
+            <option value="">All Addis Ababa (city-wide)</option>
+          </select>
+        </label>
+        <label class="planner-field">Assigned to (optional)
+          <input id="plan-owner" type="text" maxlength="80" placeholder="Rep or team" />
+        </label>
+        <label class="planner-field">Plan date
+          <input id="plan-date" type="date" />
+        </label>
+        <label class="planner-field">Drawing color
+          <input id="plan-color" type="color" value="#174ea6" />
+        </label>
+        <label class="planner-field">Route style
+          <select id="route-method">
+            <option value="manual">Draw manually</option>
+            <option value="street">Follow streets (private router)</option>
+          </select>
+        </label>
+        <label class="planner-field">Private OSRM-compatible routing URL
+          <input id="router-endpoint" type="url" placeholder="https://your-private-router" />
+        </label>
+        <p class="drawing-hint">Street routing sends the chosen route coordinates to this endpoint. Use a server you trust.</p>
+        <div class="planner-actions">
+          <button class="planner-button" id="start-route" data-plan-tool="route" type="button">Draw route</button>
+          <button class="planner-button" id="start-zone" data-plan-tool="zone" type="button">Draw area</button>
+          <button class="planner-button" id="start-note" data-plan-tool="note" type="button">Add notes</button>
+          <button class="planner-button" id="start-measure" data-plan-tool="measure" type="button">Measure</button>
+        </div>
+        <label class="planner-field">Map note
+          <textarea id="plan-note" maxlength="300" placeholder="Write a note, then click the map to place it"></textarea>
+        </label>
+        <div class="planner-actions">
+          <button class="planner-button primary" id="finish-drawing" type="button">Finish and save</button>
+          <button class="planner-button" id="undo-point" type="button">Undo point</button>
+          <button class="planner-button" id="clear-measure" type="button">Clear measure</button>
+          <button class="planner-button danger" id="cancel-drawing" type="button">Cancel</button>
+        </div>
+        <p class="planner-status" id="planner-status" role="status" aria-live="polite"></p>
+        <p class="planner-status" id="measure-status" aria-live="polite"></p>
+      </div>
+
+      <div class="planner-section">
+        <h3 id="planner-list-heading">Saved plans on this browser</h3>
+        <p class="drawing-hint">Plans are stored locally in this browser; they are not shared with other managers.</p>
+        <div class="planner-list" id="planner-list"></div>
+        <div class="planner-actions">
+          <button class="planner-button" id="export-plans" type="button">Export JSON</button>
+          <button class="planner-button" id="import-plans-button" type="button">Import JSON</button>
+          <input id="import-plans-file" type="file" accept="application/json,.json" hidden />
+        </div>
+      </div>
+    </aside>
+    <div class="planner-map">
+      <div id="planner-map"></div>
+      <div class="planner-legend" id="planner-hint">Choose a drawing tool to begin.</div>
+    </div>
+  </section>
+
+  <script>
+    const SUBS = [{"name": "Addis Ketema", "am": "አዲስ ከተማ", "center": [9.0335, 38.7265], "zoom": 14, "street": [9.0335, 38.7265], "blurb": "Home to Merkato, one of Africa’s largest open-air markets.", "color": "#e37400"}, {"name": "Akaki Kality", "am": "አቃቂ ቃሊቲ", "center": [8.889, 38.789], "zoom": 13, "street": [8.889, 38.789], "blurb": "Southern industrial and residential sub-city.", "color": "#188038"}, {"name": "Arada", "am": "አራዳ", "center": [9.033, 38.751], "zoom": 15, "street": [9.033, 38.751], "blurb": "Historic core — Piazza, Churchill Avenue, and old city life.", "color": "#1a73e8"}, {"name": "Bole", "am": "ቦሌ", "center": [8.9805, 38.7895], "zoom": 14, "street": [8.9805, 38.7895], "blurb": "Airport corridor, embassies, and commercial Bole Road.", "color": "#a142f4"}, {"name": "Gullele", "am": "ጉለሌ", "center": [9.06, 38.735], "zoom": 14, "street": [9.06, 38.735], "blurb": "Northern hills and residential neighborhoods.", "color": "#d93025"}, {"name": "Kirkos", "am": "ቂርቆስ", "center": [9.01, 38.763], "zoom": 15, "street": [9.01, 38.763], "blurb": "Central business area near Meskel Square.", "color": "#f9ab00"}, {"name": "Kolfe Keranio", "am": "ኮልፌ ቀራኒዮ", "center": [9.02, 38.7], "zoom": 13, "street": [9.02, 38.7], "blurb": "Western sub-city with mixed residential areas.", "color": "#12b5cb"}, {"name": "Lideta", "am": "ልደታ", "center": [9.01, 38.74], "zoom": 15, "street": [9.01, 38.74], "blurb": "Central west — Mexico Square and government offices.", "color": "#e52592"}, {"name": "Nifas Silk-Lafto", "am": "ንፋስ ስልክ ላፍቶ", "center": [8.96, 38.745], "zoom": 13, "street": [8.96, 38.745], "blurb": "Southwestern residential and commercial growth area.", "color": "#34a853"}, {"name": "Yeka", "am": "የካ", "center": [9.04, 38.8], "zoom": 13, "street": [9.04, 38.8], "blurb": "Eastern hills — CMC, Megenagna, and expanding suburbs.", "color": "#174ea6"}];
+    const GEO = {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Addis Ketema","code":"140108","gid":"ETH.1.1.1_1","source_name":"AddisKetema","centroid":{"lon":38.728075,"lat":9.036075},"street_view":{"lon":38.7265,"lat":9.0335}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.735,9.0475],[38.7351,9.0428],[38.7438,9.0306],[38.7396,9.0264],[38.7325,9.023],[38.7248,9.0205],[38.7164,9.0208],[38.7143,9.0342],[38.7161,9.0404],[38.716,9.0533],[38.7283,9.0459],[38.735,9.0475]]]]}},{"type":"Feature","properties":{"name":"Akaki Kality","code":"140101","gid":"ETH.1.1.2_1","source_name":"Akaki-Kalit","centroid":{"lon":38.805157,"lat":8.894685},"street_view":{"lon":38.789,"lat":8.889}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7728,8.9517],[38.7711,8.9452],[38.7739,8.9403],[38.7801,8.9359],[38.8007,8.946],[38.8164,8.9416],[38.8205,8.9379],[38.836,8.9422],[38.8494,8.9383],[38.8556,8.9383],[38.8608,8.9322],[38.8735,8.9238],[38.8794,8.9183],[38.8733,8.9051],[38.8775,8.8958],[38.8698,8.8808],[38.8687,8.873],[38.8638,8.8829],[38.8584,8.8836],[38.8471,8.88],[38.8407,8.8799],[38.833,8.8829],[38.826,8.8802],[38.8294,8.8688],[38.8239,8.8528],[38.8244,8.8413],[38.8175,8.8393],[38.8125,8.84],[38.7976,8.8335],[38.792,8.8358],[38.7806,8.8359],[38.7784,8.8418],[38.7775,8.8524],[38.773,8.8575],[38.7565,8.8532],[38.7541,8.8586],[38.7455,8.8634],[38.7452,8.8695],[38.7473,8.8772],[38.7432,8.8804],[38.7445,8.8921],[38.7436,8.9026],[38.7496,8.9222],[38.7538,8.927],[38.7626,8.9583],[38.7684,8.959],[38.7728,8.9517]]]]}},{"type":"Feature","properties":{"name":"Arada","code":"140109","gid":"ETH.1.1.3_1","source_name":"Arada","centroid":{"lon":38.753485,"lat":9.034892},"street_view":{"lon":38.751,"lat":9.033}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7438,9.0306],[38.7351,9.0428],[38.735,9.0475],[38.7396,9.0524],[38.7477,9.052],[38.7503,9.0459],[38.7778,9.0346],[38.7754,9.0275],[38.7693,9.0254],[38.7655,9.022],[38.7584,9.0233],[38.7536,9.019],[38.7438,9.0306]]]]}},{"type":"Feature","properties":{"name":"Bole","code":"140104","gid":"ETH.1.1.4_1","source_name":"Bole","centroid":{"lon":38.831151,"lat":8.977436},"street_view":{"lon":38.7895,"lat":8.9805}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.8556,8.9383],[38.8494,8.9383],[38.836,8.9422],[38.8205,8.9379],[38.8164,8.9416],[38.8007,8.946],[38.7801,8.9359],[38.7739,8.9403],[38.7711,8.9452],[38.7751,8.9595],[38.7694,8.9646],[38.7686,8.9717],[38.7639,8.9755],[38.7642,8.9801],[38.7746,8.9909],[38.7734,9.0],[38.7758,9.0055],[38.7748,9.011],[38.7767,9.0157],[38.7838,9.0149],[38.7987,9.0187],[38.808,9.0198],[38.8189,9.0187],[38.8297,9.0214],[38.8577,9.02],[38.8845,9.0214],[38.8898,9.0222],[38.8967,9.0305],[38.905,9.0095],[38.9061,8.9975],[38.9043,8.9922],[38.9062,8.9774],[38.9028,8.9624],[38.8962,8.9548],[38.9011,8.9461],[38.8968,8.937],[38.8914,8.9343],[38.8614,8.9427],[38.8556,8.9383]]]]}},{"type":"Feature","properties":{"name":"Gullele","code":"140110","gid":"ETH.1.1.5_1","source_name":"Gulele","centroid":{"lon":38.748417,"lat":9.068222},"street_view":{"lon":38.735,"lat":9.06}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.735,9.0475],[38.7283,9.0459],[38.716,9.0533],[38.7112,9.0595],[38.7067,9.0818],[38.7166,9.0878],[38.7271,9.0857],[38.738,9.0869],[38.7509,9.0905],[38.7652,9.0982],[38.7712,9.0982],[38.7782,9.0937],[38.7913,9.0777],[38.7823,9.0811],[38.765,9.0689],[38.7644,9.0634],[38.7667,9.0578],[38.7671,9.0503],[38.7598,9.0431],[38.7503,9.0459],[38.7477,9.052],[38.7396,9.0524],[38.735,9.0475]]]]}},{"type":"Feature","properties":{"name":"Kirkos","code":"140106","gid":"ETH.1.1.6_1","source_name":"Kirkos","centroid":{"lon":38.760579,"lat":9.00455},"street_view":{"lon":38.763,"lat":9.01}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7536,9.019],[38.7584,9.0233],[38.7655,9.022],[38.7767,9.0157],[38.7748,9.011],[38.7758,9.0055],[38.7734,9.0],[38.7746,8.9909],[38.7642,8.9801],[38.758,8.9804],[38.7388,8.9907],[38.7378,8.9964],[38.7429,9.0097],[38.7536,9.019]]]]}},{"type":"Feature","properties":{"name":"Kolfe Keranio","code":"140103","gid":"ETH.1.1.7_1","source_name":"Kolfe-Keran","centroid":{"lon":38.687855,"lat":9.012785},"street_view":{"lon":38.7,"lat":9.02}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.716,9.0533],[38.7161,9.0404],[38.7143,9.0342],[38.7164,9.0208],[38.7104,9.0163],[38.7095,9.0085],[38.7122,9.0039],[38.7118,8.9971],[38.715,8.9929],[38.7124,8.9736],[38.704,8.9709],[38.6922,8.9642],[38.6886,8.9563],[38.681,8.9497],[38.6762,8.9576],[38.6428,8.9659],[38.6394,8.974],[38.6546,8.9769],[38.6594,8.9854],[38.6578,8.9948],[38.6511,9.0025],[38.6519,9.0103],[38.667,9.01],[38.6672,9.0262],[38.6721,9.0331],[38.6726,9.0387],[38.6835,9.05],[38.6837,9.0663],[38.6854,9.073],[38.7007,9.0805],[38.7067,9.0818],[38.7112,9.0595],[38.716,9.0533]]]]}},{"type":"Feature","properties":{"name":"Lideta","code":"140105","gid":"ETH.1.1.8_1","source_name":"Lideta","centroid":{"lon":38.725727,"lat":9.0123},"street_view":{"lon":38.74,"lat":9.01}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7164,9.0208],[38.7248,9.0205],[38.7325,9.023],[38.7396,9.0264],[38.7438,9.0306],[38.7536,9.019],[38.7429,9.0097],[38.7378,8.9964],[38.7192,8.9986],[38.715,8.9929],[38.7118,8.9971],[38.7122,9.0039],[38.7095,9.0085],[38.7104,9.0163],[38.7164,9.0208]]]]}},{"type":"Feature","properties":{"name":"Nifas Silk-Lafto","code":"140102","gid":"ETH.1.1.9_1","source_name":"NefasSilk","centroid":{"lon":38.731631,"lat":8.953516},"street_view":{"lon":38.745,"lat":8.96}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7728,8.9517],[38.7684,8.959],[38.7626,8.9583],[38.7538,8.927],[38.7496,8.9222],[38.7436,8.9026],[38.7365,8.9013],[38.7311,8.9051],[38.7191,8.9197],[38.7084,8.9209],[38.702,8.9256],[38.6968,8.9327],[38.6938,8.9419],[38.6879,8.9397],[38.6806,8.9411],[38.681,8.9497],[38.6886,8.9563],[38.6922,8.9642],[38.704,8.9709],[38.7124,8.9736],[38.715,8.9929],[38.7192,8.9986],[38.7378,8.9964],[38.7388,8.9907],[38.7442,8.9869],[38.758,8.9804],[38.7642,8.9801],[38.7639,8.9755],[38.7686,8.9717],[38.7694,8.9646],[38.7751,8.9595],[38.7728,8.9517]]]]}},{"type":"Feature","properties":{"name":"Yeka","code":"140107","gid":"ETH.1.1.10_1","source_name":"Yeka","centroid":{"lon":38.815084,"lat":9.048169},"street_view":{"lon":38.8,"lat":9.04}},"geometry":{"type":"MultiPolygon","coordinates":[[[[38.7655,9.022],[38.7693,9.0254],[38.7754,9.0275],[38.7778,9.0346],[38.7598,9.0431],[38.7671,9.0503],[38.7667,9.0578],[38.7644,9.0634],[38.765,9.0689],[38.7823,9.0811],[38.7913,9.0777],[38.8,9.0786],[38.8051,9.0823],[38.8247,9.0759],[38.8426,9.0786],[38.8495,9.0782],[38.8568,9.0835],[38.8682,9.0849],[38.8763,9.0816],[38.882,9.0686],[38.8829,9.0521],[38.8967,9.0305],[38.8898,9.0222],[38.8845,9.0214],[38.8577,9.02],[38.8297,9.0214],[38.8189,9.0187],[38.808,9.0198],[38.7987,9.0187],[38.7838,9.0149],[38.7767,9.0157],[38.7655,9.022]]]]}}],"name":"Addis Ababa Sub-Cities"};
+    const colorBy = Object.fromEntries(SUBS.map(s => [s.name, s.color]));
+
+    const viewCity = document.getElementById('view-city');
+    const viewSub = document.getElementById('view-sub');
+    const chipCity = document.getElementById('chip-city');
+    const chipSubs = document.getElementById('chip-subs');
+
+    // Keep Leaflet overlays inside MapLibre's supported latitude range so both layers stay aligned.
+    const synchronizedMapOptions = {
+      minZoom: 1,
+      maxBounds: [[-85.051129, -Infinity], [85.051129, Infinity]],
+      maxBoundsViscosity: 1
+    };
+    function openFreeMapTiles() {
+      return L.maplibreGL({
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> · Boundaries GADM'
+      });
+    }
+    function osmUrl(lat, lon, zoom) {
+      return `https://www.openstreetmap.org/#map=${zoom}/${lat}/${lon}`;
+    }
+    function roadStyle(f) {
+      const h = (f.properties && f.properties.highway) || '';
+      if (h === 'motorway' || h === 'trunk') return { color: '#c45c26', weight: 2.4, opacity: 0.55 };
+      if (h === 'primary') return { color: '#d97706', weight: 1.8, opacity: 0.45 };
+      return { color: '#94a3b8', weight: 1.2, opacity: 0.35 };
+    }
+    function minZoomForKind(kind) {
+      return ({
+        city: 10, suburb: 11, airport: 11, landmark: 12,
+        institution: 13, market: 13, transit: 13, neighbourhood: 13, poi: 14
+      })[kind] || 13;
+    }
+    function placeIcon(name, kind) {
+      return L.divIcon({
+        className: '',
+        html: `<div class="place-label ${kind}">${name}</div>`,
+        iconSize: [160, 20],
+        iconAnchor: [80, 10]
+      });
+    }
+    function subcityLabel(name) {
+      const label = document.createElement('span');
+      label.textContent = name;
+      label.style.borderColor = colorBy[name] || '#000';
+      return label;
+    }
+    function addPlaceNames(map) {
+      const group = L.layerGroup().addTo(map);
+      return fetch('addis_ababa_places.geojson')
+        .then(r => { if (!r.ok) throw new Error('places missing'); return r.json(); })
+        .then(geo => {
+          const markers = [];
+          geo.features.forEach(f => {
+            const { name, kind } = f.properties;
+            const [lon, lat] = f.geometry.coordinates;
+            const m = L.marker([lat, lon], {
+              icon: placeIcon(name, kind),
+              interactive: false,
+              keyboard: false,
+              zIndexOffset: kind === 'city' ? 600 : 400
+            });
+            m._placeMinZoom = minZoomForKind(kind);
+            markers.push(m);
+          });
+          function refresh() {
+            const z = map.getZoom();
+            markers.forEach(m => {
+              const show = z >= m._placeMinZoom;
+              if (show && !group.hasLayer(m)) group.addLayer(m);
+              if (!show && group.hasLayer(m)) group.removeLayer(m);
+            });
+          }
+          map.on('zoomend', refresh);
+          refresh();
+          return group;
+        })
+        .catch(() => group);
+    }
+    function addRoads(map, autoAdd) {
+      return fetch('addis_ababa_major_roads.geojson')
+        .then(r => { if (!r.ok) throw new Error('roads fetch failed'); return r.json(); })
+        .then(geo => {
+          const layer = L.geoJSON(geo, {
+            style: roadStyle,
+            onEachFeature(f, layer) {
+              const n = f.properties.name;
+              if (n) layer.bindTooltip(n, { sticky: true, opacity: 0.9 });
+            }
+          });
+          if (autoAdd) layer.addTo(map);
+          return layer;
+        })
+        .catch(() => null);
+    }
+
+    // City map — OpenFreeMap vector streets with place labels
+    const cityMap = L.map('city-map', { ...synchronizedMapOptions, zoomControl: true }).setView([9.0089008, 38.7472896], 15);
+    const cityOpenFreeMap = openFreeMapTiles().addTo(cityMap);
+    let cityLayer;
+    const cityOverlays = {};
+
+    cityLayer = L.geoJSON(GEO, {
+      style() {
+        return { color: '#000', weight: 1.5, opacity: 0.7, fillOpacity: 0 };
+      },
+      onEachFeature(f, layer) {
+        layer.bindTooltip(subcityLabel(f.properties.name), {
+          permanent: true, direction: 'center', className: 'bound-label', opacity: 0.95
+        });
+        // Keep boundary geometry and stroke unchanged during pointer movement.
+        layer.on('click', () => showSub(f.properties.name));
+      }
+    }).addTo(cityMap);
+
+    cityLayer.bringToFront();
+    addPlaceNames(cityMap);
+
+    const layersCtrl = L.control.layers(
+      { 'OpenFreeMap streets': cityOpenFreeMap },
+      cityOverlays,
+      { position: 'topright', collapsed: true }
+    ).addTo(cityMap);
+    addRoads(cityMap, false).then(layer => {
+      if (!layer) return;
+      layersCtrl.addOverlay(layer, 'Major roads');
+    });
+
+    // Sub map
+    let subMap = null, subGeoLayer = null, subInited = false;
+    function ensureSubMap() {
+      if (subInited) return;
+      subMap = L.map('sub-map', { ...synchronizedMapOptions, zoomControl: true });
+      const subOpenFreeMap = openFreeMapTiles().addTo(subMap);
+      const subOverlays = {};
+      const subCtrl = L.control.layers(
+        { 'OpenFreeMap streets': subOpenFreeMap },
+        subOverlays,
+        { position: 'topright', collapsed: true }
+      ).addTo(subMap);
+      addPlaceNames(subMap);
+      addRoads(subMap, false).then(layer => {
+        if (layer) subCtrl.addOverlay(layer, 'Major roads');
+      });
+      subInited = true;
+    }
+    function paintSubMap(activeName) {
+      ensureSubMap();
+      if (subGeoLayer) subMap.removeLayer(subGeoLayer);
+      subGeoLayer = L.geoJSON(GEO, {
+        style(f) {
+          const active = f.properties.name === activeName;
+          const c = colorBy[f.properties.name] || '#2f6b3a';
+          return {
+            color: '#000',
+            weight: active ? 4 : 1.8,
+            opacity: active ? 1 : 0.8,
+            fillColor: active ? c : '#d5ddd0',
+            fillOpacity: active ? 0.08 : 0.02,
+            className: active ? 'selected-subcity-boundary' : 'unselected-subcity-boundary'
+          };
+        },
+        onEachFeature(f, layer) {
+          if (f.properties.name === activeName) {
+            layer.bindTooltip(subcityLabel(f.properties.name), {
+              permanent: true, direction: 'center', className: 'bound-label', opacity: 0.95
+            });
+          }
+          layer.on('click', () => showSub(f.properties.name));
+        }
+      }).addTo(subMap);
+      let focus = null;
+      subGeoLayer.eachLayer(l => {
+        if (l.feature.properties.name === activeName) focus = l.getBounds();
+      });
+      if (focus) subMap.fitBounds(focus, { padding: [36, 36] });
+      subGeoLayer.bringToFront();
+      setTimeout(() => subMap.invalidateSize(), 60);
+    }
+
+    let prePrintSubMapView = null;
+    function prepareSubMapForPrint() {
+      if (!viewSub.classList.contains('active')) return;
+      if (prePrintSubMapView) return;
+      if (!subMap || !subGeoLayer) {
+        throw new Error('The selected sub-city map is not ready to print.');
+      }
+
+      const activeName = document.getElementById('sub-title').textContent;
+      let selectedBounds = null;
+      subGeoLayer.eachLayer(layer => {
+        if (layer.feature.properties.name === activeName) selectedBounds = layer.getBounds();
+      });
+      if (!selectedBounds) throw new Error(`Boundary not found for ${activeName}.`);
+
+      prePrintSubMapView = { center: subMap.getCenter(), zoom: subMap.getZoom() };
+      document.body.classList.add('preparing-subcity-print');
+      subMap.invalidateSize({ pan: false });
+      subMap.fitBounds(selectedBounds, { padding: [48, 48], animate: false });
+    }
+    window.addEventListener('beforeprint', prepareSubMapForPrint);
+    window.addEventListener('afterprint', () => {
+      if (!prePrintSubMapView || !subMap) return;
+      const previousView = prePrintSubMapView;
+      prePrintSubMapView = null;
+      document.body.classList.remove('preparing-subcity-print');
+      requestAnimationFrame(() => {
+        subMap.invalidateSize({ pan: false });
+        subMap.setView(previousView.center, previousView.zoom, { animate: false });
+      });
+    });
+
+    function showCity() {
+      viewCity.classList.add('active');
+      viewSub.classList.remove('active');
+      viewPlan.classList.remove('active');
+      chipCity.classList.add('active');
+      chipSubs.classList.remove('active');
+      chipPlan.classList.remove('active');
+      updateSidebarToggle();
+      history.replaceState(null, '', '#');
+      setTimeout(() => cityMap.invalidateSize(), 60);
+    }
+
+    function showSub(name) {
+      const s = SUBS.find(x => x.name === name);
+      if (!s) return;
+      const [lat, lon] = s.center;
+      document.getElementById('sub-title').textContent = s.name;
+      document.getElementById('sub-am').textContent = `${s.am} · ${s.blurb}`;
+      document.getElementById('sub-open-osm').href = osmUrl(lat, lon, s.zoom);
+      document.querySelectorAll('#sub-nav button').forEach(b => b.classList.toggle('on', b.dataset.name === name));
+      viewSub.classList.add('active');
+      viewCity.classList.remove('active');
+      viewPlan.classList.remove('active');
+      chipCity.classList.remove('active');
+      chipSubs.classList.add('active');
+      chipPlan.classList.remove('active');
+      updateSidebarToggle();
+      history.replaceState(null, '', '#' + encodeURIComponent(name));
+      paintSubMap(name);
+    }
+
+    const viewPlan = document.getElementById('view-plan');
+    const chipPlan = document.getElementById('chip-plan');
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    const planNameInput = document.getElementById('plan-name');
+    const planSubcityInput = document.getElementById('plan-subcity');
+    const planOwnerInput = document.getElementById('plan-owner');
+    const planDateInput = document.getElementById('plan-date');
+    const planColorInput = document.getElementById('plan-color');
+    const routeMethodInput = document.getElementById('route-method');
+    const routerEndpointInput = document.getElementById('router-endpoint');
+    const planNoteInput = document.getElementById('plan-note');
+    const plannerStatus = document.getElementById('planner-status');
+    const measureStatus = document.getElementById('measure-status');
+    const plannerHint = document.getElementById('planner-hint');
+    const plannerList = document.getElementById('planner-list');
+    const PLAN_STORAGE_KEY = 'addisAbabaRoutePlans.v1';
+    const ROUTER_STORAGE_KEY = 'addisAbabaPrivateRouter.v1';
+    let planData = { routes: [], zones: [], notes: [] };
+    let plannerMap = null;
+    let plannerLayers = null;
+    let activeTool = null;
+    let currentDraft = null;
+    let measurePoints = [];
+    let lastAddedNoteId = null;
+    let activePlannerScope = '';
+
+    function activeView() {
+      return document.querySelector('.view.active');
+    }
+
+    function updateSidebarToggle() {
+      const collapsed = activeView()?.classList.contains('sidebar-collapsed') || false;
+      sidebarToggle.textContent = collapsed ? 'Show panel' : 'Hide panel';
+      sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+      sidebarToggle.setAttribute('aria-label', collapsed ? 'Show sidebar' : 'Hide sidebar');
+      sidebarToggle.title = collapsed ? 'Show sidebar' : 'Hide sidebar';
+    }
+
+    sidebarToggle.addEventListener('click', () => {
+      const currentView = activeView();
+      if (!currentView) return;
+      currentView.classList.toggle('sidebar-collapsed');
+      updateSidebarToggle();
+      requestAnimationFrame(() => {
+        if (currentView === viewCity) cityMap.invalidateSize({ pan: false });
+        else if (currentView === viewSub && subMap) subMap.invalidateSize({ pan: false });
+        else if (currentView === viewPlan && plannerMap) plannerMap.invalidateSize({ pan: false });
+      });
+    });
+
+    SUBS.forEach(subcity => {
+      const option = document.createElement('option');
+      option.value = subcity.name;
+      option.textContent = subcity.name;
+      planSubcityInput.appendChild(option);
+    });
+
+    function setPlannerStatus(message, isError = false) {
+      plannerStatus.textContent = message;
+      plannerStatus.classList.toggle('error', isError);
+    }
+
+    function setMeasureStatus(message) {
+      measureStatus.textContent = message;
+    }
+
+    function validPoint(point) {
+      return Array.isArray(point) && point.length === 2 &&
+        Number.isFinite(point[0]) && Number.isFinite(point[1]) &&
+        Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180;
+    }
+
+    function validColor(color) {
+      return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+    }
+
+    function validatePlanData(data) {
+      if (!data || !Array.isArray(data.routes) || !Array.isArray(data.zones) || !Array.isArray(data.notes)) {
+        throw new Error('The plan file must contain routes, zones, and notes arrays.');
+      }
+      const routes = data.routes.map(route => {
+        if (!route || typeof route.name !== 'string' || !route.name.trim() ||
+            !Array.isArray(route.points) || route.points.length < 2 ||
+            !route.points.every(validPoint) || !validColor(route.color)) {
+          throw new Error('A route has invalid name, color, or waypoint data.');
+        }
+        const subcity = typeof route.subcity === 'string' ? route.subcity : '';
+        if (subcity && !SUBS.some(item => item.name === subcity)) throw new Error(`Unknown route sub-city: ${subcity}.`);
+        const path = Array.isArray(route.path) && route.path.every(validPoint) ? route.path : route.points;
+        return {
+          id: typeof route.id === 'string' ? route.id : createPlanId(),
+          name: route.name.trim(),
+          subcity,
+          owner: typeof route.owner === 'string' ? route.owner : '',
+          date: typeof route.date === 'string' ? route.date : '',
+          color: route.color,
+          mode: route.mode === 'street' ? 'street' : 'manual',
+          points: route.points,
+          path,
+          distance: Number.isFinite(route.distance) ? route.distance : null,
+          duration: Number.isFinite(route.duration) ? route.duration : null
+        };
+      });
+      const zones = data.zones.map(zone => {
+        if (!zone || typeof zone.name !== 'string' || !zone.name.trim() ||
+            !Array.isArray(zone.points) || zone.points.length < 3 ||
+            !zone.points.every(validPoint) || !validColor(zone.color)) {
+          throw new Error('An area has invalid name, color, or boundary data.');
+        }
+        const subcity = typeof zone.subcity === 'string' ? zone.subcity : '';
+        if (subcity && !SUBS.some(item => item.name === subcity)) throw new Error(`Unknown area sub-city: ${subcity}.`);
+        return { id: typeof zone.id === 'string' ? zone.id : createPlanId(), name: zone.name.trim(), subcity, color: zone.color, points: zone.points };
+      });
+      const notes = data.notes.map(note => {
+        if (!note || typeof note.text !== 'string' || !note.text.trim() ||
+            !Number.isFinite(note.lat) || !Number.isFinite(note.lng) ||
+            !validPoint([note.lat, note.lng])) {
+          throw new Error('A map note has invalid text or coordinates.');
+        }
+        const subcity = typeof note.subcity === 'string' ? note.subcity : '';
+        if (subcity && !SUBS.some(item => item.name === subcity)) throw new Error(`Unknown note sub-city: ${subcity}.`);
+        return { id: typeof note.id === 'string' ? note.id : createPlanId(), text: note.text.trim(), subcity, lat: note.lat, lng: note.lng };
+      });
+      return { routes, zones, notes };
+    }
+
+    function createPlanId() {
+      return globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    }
+
+    function persistPlans() {
+      try {
+        localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(planData));
+        return true;
+      } catch (error) {
+        setPlannerStatus(`Could not save plans in this browser: ${error.message}`, true);
+        return false;
+      }
+    }
+
+    try {
+      const storedPlans = localStorage.getItem(PLAN_STORAGE_KEY);
+      if (storedPlans) planData = validatePlanData(JSON.parse(storedPlans));
+      const storedRouter = localStorage.getItem(ROUTER_STORAGE_KEY);
+      if (storedRouter) routerEndpointInput.value = storedRouter;
+    } catch (error) {
+      setPlannerStatus(`Saved plans could not be loaded: ${error.message}`, true);
+    }
+
+    function safeTextElement(text) {
+      const element = document.createElement('span');
+      element.textContent = text;
+      return element;
+    }
+
+    function waypointIcon(number) {
+      return L.divIcon({
+        className: '',
+        html: `<span class="waypoint-icon">${number}</span>`,
+        iconSize: [25, 25],
+        iconAnchor: [12, 12]
+      });
+    }
+
+    function noteIcon() {
+      return L.divIcon({
+        className: '',
+        html: '<span class="note-icon">N</span>',
+        iconSize: [25, 25],
+        iconAnchor: [12, 12]
+      });
+    }
+
+    function pathDistance(points) {
+      let total = 0;
+      for (let i = 1; i < points.length; i++) {
+        total += L.latLng(points[i - 1]).distanceTo(L.latLng(points[i]));
+      }
+      return total;
+    }
+
+    function formatDistance(meters) {
+      if (!Number.isFinite(meters)) return '—';
+      return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
+    }
+
+    function matchesPlannerScope(item) {
+      return !activePlannerScope || item.subcity === activePlannerScope;
+    }
+
+    function drawRoute(route, editable = false) {
+      const path = route.path && route.path.length > 1 ? route.path : route.points;
+      if (path.length > 1) {
+        L.polyline(path, { color: route.color, weight: 4, opacity: 0.9, interactive: false }).addTo(plannerLayers);
+      }
+      route.points.forEach((point, index) => {
+        const marker = L.marker(point, {
+          icon: waypointIcon(index + 1),
+          draggable: editable,
+          keyboard: false
+        }).addTo(plannerLayers);
+        marker.bindTooltip(safeTextElement(`${route.name} · Stop ${index + 1}`));
+        if (editable) {
+          marker.on('dragend', event => {
+            const position = event.target.getLatLng();
+            currentDraft.points[index] = [position.lat, position.lng];
+            currentDraft.path = currentDraft.points;
+            renderPlannerLayers();
+            setPlannerStatus(`Stop ${index + 1} moved. Finish and save to keep the change.`);
+          });
+        }
+      });
+    }
+
+    function renderPlannerLayers() {
+      if (!plannerLayers) return;
+      plannerLayers.clearLayers();
+      const scopeFeature = GEO.features.find(feature => feature.properties.name === activePlannerScope);
+      if (scopeFeature) {
+        L.geoJSON(scopeFeature, {
+          style: { color: '#111', weight: 3, opacity: 0.9, fillColor: '#fff', fillOpacity: 0.025, dashArray: '7 5' },
+          interactive: false
+        }).addTo(plannerLayers);
+      }
+      planData.routes.filter(matchesPlannerScope).forEach(route => {
+        if (!currentDraft || route.id !== currentDraft.id) drawRoute(route);
+      });
+      planData.zones.filter(matchesPlannerScope).forEach(zone => {
+        L.polygon(zone.points, {
+          color: zone.color, weight: 3, fillColor: zone.color, fillOpacity: 0.16, interactive: false
+        }).addTo(plannerLayers).bindTooltip(safeTextElement(zone.name));
+      });
+      planData.notes.filter(matchesPlannerScope).forEach(note => {
+        L.marker([note.lat, note.lng], { icon: noteIcon() }).addTo(plannerLayers)
+          .bindPopup(safeTextElement(note.text));
+      });
+      if (currentDraft?.kind === 'route') drawRoute(currentDraft, true);
+      if (currentDraft?.kind === 'zone' && currentDraft.points.length) {
+        const draftLayer = currentDraft.points.length > 2
+          ? L.polygon(currentDraft.points, { color: currentDraft.color, weight: 3, fillOpacity: 0.12, interactive: false })
+          : L.polyline(currentDraft.points, { color: currentDraft.color, weight: 3, dashArray: '6 6', interactive: false });
+        draftLayer.addTo(plannerLayers);
+        currentDraft.points.forEach((point, index) => L.marker(point, {
+          icon: waypointIcon(index + 1), interactive: false, keyboard: false
+        }).addTo(plannerLayers));
+      }
+      if (measurePoints.length) {
+        if (measurePoints.length > 1) {
+          L.polyline(measurePoints, { color: '#202124', weight: 3, dashArray: '6 6', interactive: false }).addTo(plannerLayers);
+        }
+        measurePoints.forEach((point, index) => L.circleMarker(point, {
+          radius: 5, color: '#202124', fillColor: '#fff', fillOpacity: 1, weight: 2, interactive: false
+        }).addTo(plannerLayers));
+      }
+    }
+
+    function renderPlanList() {
+      plannerList.replaceChildren();
+      document.getElementById('planner-list-heading').textContent =
+        activePlannerScope ? `Saved plans · ${activePlannerScope}` : 'Saved plans · city-wide';
+      const entries = [
+        ...planData.routes.filter(matchesPlannerScope).map(item => ({ ...item, type: 'route' })),
+        ...planData.zones.filter(matchesPlannerScope).map(item => ({ ...item, type: 'area' })),
+        ...planData.notes.filter(matchesPlannerScope).map(item => ({ ...item, type: 'note' }))
+      ];
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.className = 'drawing-hint';
+        empty.textContent = 'No saved routes, areas, or notes yet.';
+        plannerList.appendChild(empty);
+        return;
+      }
+      entries.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'planner-item';
+        const title = document.createElement('div');
+        title.className = 'planner-item-title';
+        const swatch = document.createElement('span');
+        swatch.className = 'dot';
+        swatch.style.background = item.color || '#e37400';
+        const label = document.createElement('span');
+        label.textContent = item.type === 'route' ? item.name : item.type === 'area' ? item.name : item.text;
+        title.append(swatch, label);
+        row.appendChild(title);
+        const meta = document.createElement('p');
+        meta.className = 'planner-item-meta';
+        if (item.type === 'route') {
+          meta.textContent = `${item.points.length} stops · ${formatDistance(item.distance ?? pathDistance(item.path || item.points))}${item.subcity ? ` · ${item.subcity}` : ' · City-wide'}${item.owner ? ` · ${item.owner}` : ''}${item.date ? ` · ${item.date}` : ''}`;
+        } else if (item.type === 'area') {
+          meta.textContent = `${item.points.length} boundary points · ${item.subcity || 'City-wide'}`;
+        } else {
+          meta.textContent = item.subcity || 'City-wide';
+        }
+        row.appendChild(meta);
+        const actions = document.createElement('div');
+        actions.className = 'planner-item-actions';
+        if (item.type === 'route') {
+          const edit = document.createElement('button');
+          edit.className = 'planner-button';
+          edit.type = 'button';
+          edit.textContent = 'Edit';
+          edit.addEventListener('click', () => editRoute(item.id));
+          actions.appendChild(edit);
+        }
+        const remove = document.createElement('button');
+        remove.className = 'planner-button danger';
+        remove.type = 'button';
+        remove.textContent = 'Delete';
+        remove.addEventListener('click', () => deletePlanItem(item.type, item.id));
+        actions.appendChild(remove);
+        row.appendChild(actions);
+        plannerList.appendChild(row);
+      });
+    }
+
+    function ensurePlannerMap() {
+      if (plannerMap) return;
+      plannerMap = L.map('planner-map', { ...synchronizedMapOptions, zoomControl: true, doubleClickZoom: false }).setView([9.0089, 38.7473], 12);
+      openFreeMapTiles().addTo(plannerMap);
+      plannerLayers = L.featureGroup().addTo(plannerMap);
+      addPlaceNames(plannerMap);
+      plannerMap.on('click', handlePlannerMapClick);
+      renderPlannerLayers();
+      renderPlanList();
+    }
+
+    function focusPlannerScope(name) {
+      if (!plannerMap) return;
+      if (name) {
+        const feature = GEO.features.find(item => item.properties.name === name);
+        if (!feature) throw new Error(`Boundary not found for ${name}.`);
+        const bounds = L.geoJSON(feature).getBounds();
+        if (bounds.isValid()) plannerMap.fitBounds(bounds, { padding: [28, 28], maxZoom: 14, animate: false });
+        return;
+      }
+      const bounds = cityLayer.getBounds();
+      if (bounds.isValid()) plannerMap.fitBounds(bounds, { padding: [28, 28], maxZoom: 12, animate: false });
+    }
+
+    function showPlanner(subcityName = null) {
+      const targetScope = subcityName === null ? planSubcityInput.value : subcityName;
+      if (targetScope && !SUBS.some(item => item.name === targetScope)) {
+        setPlannerStatus(`Unknown sub-city: ${targetScope}.`, true);
+        return;
+      }
+      activePlannerScope = targetScope;
+      planSubcityInput.value = targetScope;
+      viewCity.classList.remove('active');
+      viewSub.classList.remove('active');
+      viewPlan.classList.add('active');
+      chipCity.classList.remove('active');
+      chipSubs.classList.remove('active');
+      chipPlan.classList.add('active');
+      updateSidebarToggle();
+      history.replaceState(null, '', '#route-planner');
+      ensurePlannerMap();
+      renderPlannerLayers();
+      renderPlanList();
+      requestAnimationFrame(() => {
+        plannerMap.invalidateSize({ pan: false });
+        focusPlannerScope(activePlannerScope);
+      });
+    }
+
+    function refreshToolButtons() {
+      document.querySelectorAll('[data-plan-tool]').forEach(button => {
+        button.classList.toggle('active', button.dataset.planTool === activeTool);
+      });
+      const names = {
+        route: 'Click the map to add route stops. Drag a stop to adjust it.',
+        zone: 'Click at least three boundary points, then finish the area.',
+        note: 'Enter a note, then click the map to place it.',
+        measure: 'Click points along the path to measure its distance.'
+      };
+      plannerHint.textContent = names[activeTool] || 'Choose a drawing tool to begin.';
+    }
+
+    function activateTool(tool) {
+      if (currentDraft && currentDraft.points.length && tool !== activeTool) {
+        setPlannerStatus('Finish or cancel the current drawing before switching tools.', true);
+        return;
+      }
+      if (currentDraft && !currentDraft.points.length && currentDraft.kind !== tool) currentDraft = null;
+      activeTool = tool;
+      if (tool === 'measure') {
+        measurePoints = [];
+        setMeasureStatus('Measured distance: 0 m');
+      }
+      refreshToolButtons();
+      renderPlannerLayers();
+      setPlannerStatus('');
+    }
+
+    function beginDraft(kind) {
+      if (currentDraft && currentDraft.points.length) {
+        setPlannerStatus('Finish or cancel the current drawing before starting another.', true);
+        return;
+      }
+      const today = new Date();
+      if (!planDateInput.value) {
+        planDateInput.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      }
+      currentDraft = {
+        id: createPlanId(),
+        kind,
+        name: planNameInput.value.trim(),
+        subcity: planSubcityInput.value,
+        owner: planOwnerInput.value.trim(),
+        date: planDateInput.value,
+        color: planColorInput.value,
+        mode: routeMethodInput.value,
+        points: [],
+        path: []
+      };
+      activateTool(kind);
+      setPlannerStatus(kind === 'route' ? 'Route started. Click the map to add its first stop.' : 'Area started. Click the map to add boundary points.');
+    }
+
+    function editRoute(id) {
+      if (currentDraft && currentDraft.points.length) {
+        setPlannerStatus('Finish or cancel the current drawing before editing a saved route.', true);
+        return;
+      }
+      const route = planData.routes.find(item => item.id === id);
+      if (!route) {
+        setPlannerStatus('That route could not be found.', true);
+        return;
+      }
+      currentDraft = JSON.parse(JSON.stringify({ ...route, kind: 'route' }));
+      activePlannerScope = route.subcity || '';
+      planSubcityInput.value = activePlannerScope;
+      planNameInput.value = route.name;
+      planOwnerInput.value = route.owner || '';
+      planDateInput.value = route.date || '';
+      planColorInput.value = route.color;
+      routeMethodInput.value = route.mode || 'manual';
+      activeTool = 'route';
+      refreshToolButtons();
+      renderPlannerLayers();
+      renderPlanList();
+      setPlannerStatus(`Editing ${route.name}. Drag stops or add more points, then finish and save.`);
+      plannerMap.fitBounds(L.latLngBounds(route.points).pad(0.15));
+    }
+
+    function handlePlannerMapClick(event) {
+      const point = [event.latlng.lat, event.latlng.lng];
+      if (activeTool === 'route' && currentDraft?.kind === 'route') {
+        currentDraft.points.push(point);
+        currentDraft.path = currentDraft.points;
+        renderPlannerLayers();
+        setPlannerStatus(`${currentDraft.points.length} route stop${currentDraft.points.length === 1 ? '' : 's'} added.`);
+      } else if (activeTool === 'zone' && currentDraft?.kind === 'zone') {
+        currentDraft.points.push(point);
+        renderPlannerLayers();
+        setPlannerStatus(`${currentDraft.points.length} area point${currentDraft.points.length === 1 ? '' : 's'} added.`);
+      } else if (activeTool === 'note') {
+        const text = planNoteInput.value.trim();
+        if (!text) {
+          setPlannerStatus('Enter a note before placing it on the map.', true);
+          return;
+        }
+        const note = { id: createPlanId(), text, subcity: planSubcityInput.value, lat: point[0], lng: point[1] };
+        planData.notes.push(note);
+        lastAddedNoteId = note.id;
+        const saved = persistPlans();
+        renderPlannerLayers();
+        renderPlanList();
+        if (saved) setPlannerStatus('Note added and saved in this browser.');
+      } else if (activeTool === 'measure') {
+        measurePoints.push(point);
+        renderPlannerLayers();
+        setMeasureStatus(`Measured distance: ${formatDistance(pathDistance(measurePoints))}`);
+      }
+    }
+
+    async function requestStreetRoute(points) {
+      const endpointText = routerEndpointInput.value.trim().replace(/\/+$/, '');
+      if (!endpointText) throw new Error('Enter your private OSRM-compatible routing URL first.');
+      let endpoint;
+      try {
+        endpoint = new URL(endpointText);
+      } catch {
+        throw new Error('The routing URL is invalid.');
+      }
+      if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+        throw new Error('Use an HTTP(S) routing URL without embedded credentials.');
+      }
+      if (!window.confirm(`Send these route coordinates to ${endpoint.origin} for street routing?`)) {
+        throw new Error('Street routing was cancelled; no coordinates were sent.');
+      }
+      const coordinates = points.map(([lat, lng]) => `${lng},${lat}`).join(';');
+      const url = `${endpointText}/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Routing service returned HTTP ${response.status}.`);
+      const result = await response.json();
+      const route = result?.routes?.[0];
+      const coordinatesOut = route?.geometry?.coordinates;
+      if (result?.code !== 'Ok' || !Array.isArray(coordinatesOut) || coordinatesOut.length < 2 ||
+          !coordinatesOut.every(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))) {
+        throw new Error(result?.message || 'The routing service did not return a usable road route.');
+      }
+      return {
+        path: coordinatesOut.map(([lng, lat]) => [lat, lng]),
+        distance: Number.isFinite(route.distance) ? route.distance : pathDistance(coordinatesOut.map(([lng, lat]) => [lat, lng])),
+        duration: Number.isFinite(route.duration) ? route.duration : null
+      };
+    }
+
+    async function finishDrawing() {
+      if (activeTool === 'measure') {
+        if (measurePoints.length < 2) {
+          setPlannerStatus('Add at least two points to measure a distance.', true);
+          return;
+        }
+        activeTool = null;
+        refreshToolButtons();
+        setPlannerStatus(`Measurement complete: ${formatDistance(pathDistance(measurePoints))}.`);
+        return;
+      }
+      if (!currentDraft) {
+        setPlannerStatus('Choose a drawing tool and add points first.', true);
+        return;
+      }
+      if (currentDraft.kind === 'zone' && currentDraft.points.length < 3) {
+        setPlannerStatus('An area needs at least three boundary points.', true);
+        return;
+      }
+      if (currentDraft.kind === 'route' && currentDraft.points.length < 2) {
+        setPlannerStatus('A route needs at least two stops.', true);
+        return;
+      }
+      currentDraft.name = planNameInput.value.trim();
+      currentDraft.color = planColorInput.value;
+      currentDraft.subcity = planSubcityInput.value;
+      if (!currentDraft.name) {
+        setPlannerStatus('Give this route or area a name before saving.', true);
+        return;
+      }
+      if (currentDraft.kind === 'route') {
+        currentDraft.owner = planOwnerInput.value.trim();
+        currentDraft.date = planDateInput.value;
+        currentDraft.mode = routeMethodInput.value;
+        if (currentDraft.mode === 'street') {
+          setPlannerStatus('Requesting a road route from your configured private router…');
+          try {
+            const result = await requestStreetRoute(currentDraft.points);
+            currentDraft.path = result.path;
+            currentDraft.distance = result.distance;
+            currentDraft.duration = result.duration;
+          } catch (error) {
+            setPlannerStatus(error.message, true);
+            return;
+          }
+        } else {
+          currentDraft.path = currentDraft.points;
+          currentDraft.distance = pathDistance(currentDraft.points);
+          currentDraft.duration = null;
+        }
+        const savedRoute = {
+          id: currentDraft.id,
+          name: currentDraft.name,
+          subcity: currentDraft.subcity,
+          owner: currentDraft.owner,
+          date: currentDraft.date,
+          color: currentDraft.color,
+          mode: currentDraft.mode,
+          points: currentDraft.points,
+          path: currentDraft.path,
+          distance: currentDraft.distance,
+          duration: currentDraft.duration
+        };
+        planData.routes = planData.routes.filter(route => route.id !== savedRoute.id);
+        planData.routes.push(savedRoute);
+      } else {
+        planData.zones = planData.zones.filter(zone => zone.id !== currentDraft.id);
+        planData.zones.push({
+          id: currentDraft.id, name: currentDraft.name, subcity: currentDraft.subcity,
+          color: currentDraft.color, points: currentDraft.points
+        });
+      }
+      const saved = persistPlans();
+      currentDraft = null;
+      activeTool = null;
+      refreshToolButtons();
+      renderPlannerLayers();
+      renderPlanList();
+      if (saved) setPlannerStatus('Plan saved in this browser.');
+      else setPlannerStatus('Plan is only in memory. Export the JSON before closing this page.', true);
+    }
+
+    function undoLastPoint() {
+      if (activeTool === 'note' && lastAddedNoteId) {
+        planData.notes = planData.notes.filter(note => note.id !== lastAddedNoteId);
+        lastAddedNoteId = null;
+        const saved = persistPlans();
+        renderPlannerLayers();
+        renderPlanList();
+        if (saved) setPlannerStatus('Last note removed.');
+        return;
+      }
+      if (activeTool === 'measure' && measurePoints.length) {
+        measurePoints.pop();
+        setMeasureStatus(measurePoints.length > 1
+          ? `Measured distance: ${formatDistance(pathDistance(measurePoints))}`
+          : 'Measured distance: 0 m');
+      } else if (currentDraft?.points.length) {
+        currentDraft.points.pop();
+        currentDraft.path = currentDraft.points;
+      } else {
+        setPlannerStatus('There is no point to undo.', true);
+        return;
+      }
+      renderPlannerLayers();
+      setPlannerStatus('Last point removed.');
+    }
+
+    function cancelDrawing() {
+      currentDraft = null;
+      activeTool = null;
+      measurePoints = [];
+      lastAddedNoteId = null;
+      refreshToolButtons();
+      renderPlannerLayers();
+      setMeasureStatus('');
+      setPlannerStatus('Current drawing cancelled.');
+    }
+
+    function deletePlanItem(type, id) {
+      const key = type === 'route' ? 'routes' : type === 'area' ? 'zones' : 'notes';
+      planData[key] = planData[key].filter(item => item.id !== id);
+      if (currentDraft?.id === id) {
+        currentDraft = null;
+        activeTool = null;
+        refreshToolButtons();
+      }
+      const saved = persistPlans();
+      renderPlannerLayers();
+      renderPlanList();
+      if (saved) setPlannerStatus(`${type === 'area' ? 'Area' : type === 'note' ? 'Note' : 'Route'} deleted.`);
+    }
+
+    document.getElementById('start-route').addEventListener('click', () => beginDraft('route'));
+    document.getElementById('start-zone').addEventListener('click', () => beginDraft('zone'));
+    document.getElementById('start-note').addEventListener('click', () => activateTool('note'));
+    document.getElementById('start-measure').addEventListener('click', () => activateTool('measure'));
+    document.getElementById('finish-drawing').addEventListener('click', finishDrawing);
+    document.getElementById('undo-point').addEventListener('click', undoLastPoint);
+    document.getElementById('cancel-drawing').addEventListener('click', cancelDrawing);
+    document.getElementById('clear-measure').addEventListener('click', () => {
+      measurePoints = [];
+      setMeasureStatus('');
+      renderPlannerLayers();
+    });
+    routerEndpointInput.addEventListener('change', () => {
+      try {
+        localStorage.setItem(ROUTER_STORAGE_KEY, routerEndpointInput.value.trim());
+        setPlannerStatus('Private routing URL saved in this browser.');
+      } catch (error) {
+        setPlannerStatus(`Could not save the routing URL: ${error.message}`, true);
+      }
+    });
+    document.getElementById('export-plans').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify({ version: 1, ...planData }, null, 2)], { type: 'application/json' });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = 'addis-ababa-route-plans.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPlannerStatus('Plan data exported as JSON.');
+    });
+    document.getElementById('import-plans-button').addEventListener('click', () => {
+      document.getElementById('import-plans-file').click();
+    });
+    document.getElementById('import-plans-file').addEventListener('change', async event => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const imported = validatePlanData(JSON.parse(await file.text()));
+        planData = imported;
+        const saved = persistPlans();
+        renderPlannerLayers();
+        renderPlanList();
+        if (saved) setPlannerStatus('Plan data imported and saved in this browser.');
+        else setPlannerStatus('Imported plans are only in memory. Export the JSON before closing this page.', true);
+      } catch (error) {
+        setPlannerStatus(`Could not import plans: ${error.message}`, true);
+      } finally {
+        event.target.value = '';
+      }
+    });
+    planSubcityInput.addEventListener('change', () => {
+      if (currentDraft && currentDraft.points.length && planSubcityInput.value !== activePlannerScope) {
+        planSubcityInput.value = activePlannerScope;
+        setPlannerStatus('Finish or cancel the current drawing before changing its sub-city.', true);
+        return;
+      }
+      activePlannerScope = planSubcityInput.value;
+      renderPlannerLayers();
+      renderPlanList();
+      requestAnimationFrame(() => {
+        plannerMap.invalidateSize({ pan: false });
+        focusPlannerScope(activePlannerScope);
+      });
+    });
+    chipPlan.addEventListener('click', showPlanner);
+    document.getElementById('plan-routes-in-subcity').addEventListener('click', () => {
+      showPlanner(document.getElementById('sub-title').textContent);
+    });
+
+    let prePrintPlannerView = null;
+    function preparePlannerMapForPrint() {
+      if (!viewPlan.classList.contains('active') || prePrintPlannerView || !plannerMap) return;
+      prePrintPlannerView = { center: plannerMap.getCenter(), zoom: plannerMap.getZoom() };
+      document.body.classList.add('preparing-plan-print');
+      plannerMap.invalidateSize({ pan: false });
+      const bounds = plannerLayers.getBounds();
+      if (bounds.isValid()) plannerMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
+    }
+
+    window.addEventListener('beforeprint', preparePlannerMapForPrint);
+    window.addEventListener('afterprint', () => {
+      if (!prePrintPlannerView || !plannerMap) return;
+      const previousView = prePrintPlannerView;
+      prePrintPlannerView = null;
+      document.body.classList.remove('preparing-plan-print');
+      requestAnimationFrame(() => {
+        plannerMap.invalidateSize({ pan: false });
+        plannerMap.setView(previousView.center, previousView.zoom, { animate: false });
+      });
+    });
+
+    // Cards — SVG outlines only (no basemap tiles; avoids rate limits)
+    function featureToSvgPath(feature, width, height, padding) {
+      const geom = feature.geometry;
+      const rings = [];
+      if (geom.type === 'Polygon') rings.push(geom.coordinates[0]);
+      else if (geom.type === 'MultiPolygon') geom.coordinates.forEach(p => rings.push(p[0]));
+      let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+      rings.forEach(ring => ring.forEach(([x,y]) => {
+        if (x<minX) minX=x; if (y<minY) minY=y; if (x>maxX) maxX=x; if (y>maxY) maxY=y;
+      }));
+      const dx = maxX-minX || 1, dy = maxY-minY || 1;
+      const scale = Math.min((width-2*padding)/dx, (height-2*padding)/dy);
+      const ox = (width - dx*scale)/2;
+      const oy = (height - dy*scale)/2;
+      // SVG y is down; lat grows up → flip
+      const parts = rings.map(ring => ring.map(([x,y], i) => {
+        const px = ox + (x-minX)*scale;
+        const py = oy + (maxY-y)*scale;
+        return (i===0?'M':'L') + px.toFixed(1) + ',' + py.toFixed(1);
+      }).join(' ') + ' Z');
+      return parts.join(' ');
+    }
+
+    const cards = document.getElementById('cards');
+    SUBS.forEach((s) => {
+      const feat = GEO.features.find(f => f.properties.name === s.name);
+      const d = feat ? featureToSvgPath(feat, 280, 120, 10) : '';
+      const btn = document.createElement('button');
+      btn.className = 'card';
+      btn.type = 'button';
+      btn.innerHTML = `
+        <div class="card-map" style="background:#eef3ea;display:grid;place-items:center;">
+          <svg viewBox="0 0 280 120" width="100%" height="88" aria-hidden="true">
+            <path d="${d}" fill="${s.color}55" stroke="#000" stroke-width="2.5" />
+          </svg>
+        </div>
+        <div class="card-body">
+          <div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div>
+          <div class="am">${s.am}</div>
+          <div class="blurb">${s.blurb}</div>
+        </div>`;
+      btn.onclick = () => showSub(s.name);
+      cards.appendChild(btn);
+    });
+
+    const nav = document.getElementById('sub-nav');
+    SUBS.forEach(s => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.name = s.name;
+      b.textContent = s.name;
+      b.onclick = () => showSub(s.name);
+      nav.appendChild(b);
+    });
+
+    document.getElementById('go-home').onclick = (e) => { e.preventDefault(); showCity(); };
+    document.getElementById('print-map').onclick = () => {
+      if (viewPlan.classList.contains('active')) {
+        preparePlannerMapForPrint();
+        requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+        return;
+      }
+      if (!viewSub.classList.contains('active')) {
+        window.print();
+        return;
+      }
+      prepareSubMapForPrint();
+      requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+    };
+    chipCity.onclick = () => showCity();
+    chipSubs.onclick = () => {
+      showCity();
+      viewCity.classList.remove('sidebar-collapsed');
+      updateSidebarToggle();
+      document.getElementById('cards-anchor').scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const hash = decodeURIComponent((location.hash || '').replace(/^#/, ''));
+    if (hash && SUBS.some(s => s.name === hash)) showSub(hash);
+    else if (hash === 'route-planner') showPlanner();
+  </script>
+</body>
+</html>

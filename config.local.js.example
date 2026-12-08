@@ -1,0 +1,2 @@
+// Copy to config.local.js and paste your key (do not commit the real file).
+window.GOOGLE_MAPS_API_KEY = 'AIzaSy...your_key_here...';
